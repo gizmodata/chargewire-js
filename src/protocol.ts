@@ -122,6 +122,8 @@ export interface StatementDocument {
   /** On `cancelled`: `client`, `timeout`, `session_closed`, `killed`, `cancelled`, `privilege_revoked`, `server_shutdown`, or a later one (§12). */
   cancel_reason?: string;
   result?: ResultDocument | null;
+  /** Engine-specific distributed execution details (§6.2); absent for local execution. */
+  distribution?: Record<string, unknown>;
 }
 
 /** A prepared statement (§7.1). */

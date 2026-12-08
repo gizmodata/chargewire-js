@@ -6,6 +6,15 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- Merge upstream 2.3.6 while retaining the private distributed extensions.
+
+### Added
+
+- Private distributed extensions: typed distribution metadata and
+  continued progress observation while pass-through worker results are consumed.
+
 ## [2.3.6] - 2026-11-13
 
 ### Fixed

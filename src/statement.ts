@@ -264,7 +264,7 @@ export class Execution {
           const doc = await this.status(0, AbortSignal.any([signal, AbortSignal.timeout(1500)]), true);
           if (signal.aborted) return;
           this.report(doc);
-          if (isTerminal(doc.state)) return;
+          if (isTerminal(doc.state) && doc.distribution?.["plan"] !== "pass_through") return;
         } catch {
           if (signal.aborted) return;
         }
