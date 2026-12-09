@@ -307,21 +307,21 @@ code a later version adds is kept as sent, and a flow state the client doesn't k
 
 ## 🧭 API
 
-| Call                                                                                                                                                         | Returns                                                                                                                             |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `connect(options)`                                                                                                                                           | `Connection`                                                                                                                        |
-| `conn.query(sql, params?, options?)`                                                                                                                         | `arrow.Table` (an empty one for DDL/DML)                                                                                            |
-| `conn.stream(sql, params?, options?)`                                                                                                                        | `ResultStream`: `for await` over RecordBatches; `schema()`, `statementId`, `rowsAffected()`, `partitions()`, `toTable()`, `close()` |
-| `conn.execute(sql, params?, options?)`                                                                                                                       | rows changed, or `null` when the engine does not count                                                                              |
-| `conn.prepare(sql)`                                                                                                                                          | `PreparedStatement`: `query`, `stream`, `execute`, `executeBatch(rows)`, `parameterSchema`, `resultSchema`, `resultKind`, `close()` |
-| `conn.ingest(table, data, { mode, catalog, schema, temporary })`                                                                                             | rows written; `data` is a Table, a RecordBatch or an (async) iterable of batches                                                    |
-| `conn.metadata.catalogs()`, `dbSchemas()`, `tables()`, `tableTypes()`, `primaryKeys()`, `importedKeys()`, `exportedKeys()`, `crossReference()`, `typeInfo()` | `arrow.Table` with Flight SQL's schema (§10)                                                                                        |
-| `conn.metadata.columns({ … })`                                                                                                                               | `ColumnInfo[]`: name, Arrow field, type name, nullability, precision, scale, default                                                |
-| `conn.metadata.serverInfo()`                                                                                                                                 | the server-info document (`ServerInfo`: `server_name`, `server_read_only`, …; a missing key is unknown)                             |
-| `conn.transaction(async (tx) => …)`                                                                                                                          | commits, or rolls back on a throw                                                                                                   |
-| `conn.setAutocommit(bool)`, `commit()`, `rollback()`, `setOptions({…})`, `getSession()`                                                                      |                                                                                                                                     |
-| `conn.transactionState()`                                                                                                                                    | `"none"`, `"open"` or `"aborted"` (§5.2), as the engine has it; `"unknown"` for a value a later version adds                        |
-| `conn.close()`                                                                                                                                               | ends the session; or `await using conn = await connect(…)` (Node 24+, Deno, Bun)                                                    |
+| Call                                                                                                                                                         | Returns                                                                                                                                            |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connect(options)`                                                                                                                                           | `Connection`                                                                                                                                       |
+| `conn.query(sql, params?, options?)`                                                                                                                         | `arrow.Table` (an empty one for DDL/DML)                                                                                                           |
+| `conn.stream(sql, params?, options?)`                                                                                                                        | `ResultStream`: `for await` over RecordBatches; `schema()`, `statementId`, `statement()`, `rowsAffected()`, `partitions()`, `toTable()`, `close()` |
+| `conn.execute(sql, params?, options?)`                                                                                                                       | rows changed, or `null` when the engine does not count                                                                                             |
+| `conn.prepare(sql)`                                                                                                                                          | `PreparedStatement`: `query`, `stream`, `execute`, `executeBatch(rows)`, `parameterSchema`, `resultSchema`, `resultKind`, `close()`                |
+| `conn.ingest(table, data, { mode, catalog, schema, temporary })`                                                                                             | rows written; `data` is a Table, a RecordBatch or an (async) iterable of batches                                                                   |
+| `conn.metadata.catalogs()`, `dbSchemas()`, `tables()`, `tableTypes()`, `primaryKeys()`, `importedKeys()`, `exportedKeys()`, `crossReference()`, `typeInfo()` | `arrow.Table` with Flight SQL's schema (§10)                                                                                                       |
+| `conn.metadata.columns({ … })`                                                                                                                               | `ColumnInfo[]`: name, Arrow field, type name, nullability, precision, scale, default                                                               |
+| `conn.metadata.serverInfo()`                                                                                                                                 | the server-info document (`ServerInfo`: `server_name`, `server_read_only`, …; a missing key is unknown)                                            |
+| `conn.transaction(async (tx) => …)`                                                                                                                          | commits, or rolls back on a throw                                                                                                                  |
+| `conn.setAutocommit(bool)`, `commit()`, `rollback()`, `setOptions({…})`, `getSession()`                                                                      |                                                                                                                                                    |
+| `conn.transactionState()`                                                                                                                                    | `"none"`, `"open"` or `"aborted"` (§5.2), as the engine has it; `"unknown"` for a value a later version adds                                       |
+| `conn.close()`                                                                                                                                               | ends the session; or `await using conn = await connect(…)` (Node 24+, Deno, Bun)                                                                   |
 
 Parameters are values, never SQL text. An array binds positionally (`?`, `$1`), an object by
 name (`$name`), as JSON (a `bigint` is sent exactly). For exact types (dates, decimals, binary,
@@ -648,6 +648,43 @@ Progress is optional and estimated. Observation uses bounded status requests and
 results close; callback exceptions do not fail SQL. Explicit retention and async settings are
 preserved. `statement()` reads the current document while the stream is open and returns the
 last observed snapshot after release, without rerunning SQL or retaining results.
+
+### Distributed execution metadata
+
+```ts
+const stream = conn.stream(sql);
+const statement = await stream.statement(); // standard HTTP statement document
+console.log(statement?.distribution); // engine-specific object; absent for local execution
+const rows = await stream.toTable();
+```
+
+Read the document before consuming or closing the stream. While open, `statement()`
+refreshes the document through the status endpoint; after release it returns the last
+observed snapshot (or `undefined` if none was read). A snapshot can precede completion
+of a streamed query. Metadata errors reject that call without discarding the rows.
+No additional SQL is submitted and no result retention is forced.
+
+### Live progress of distributed queries
+
+Pass `onProgress` to `stream`, `query`, or `execute` to observe statement documents while
+work runs. `progress.fraction` is an optional execution estimate in 0..1;
+`distribution` carries engine-specific worker and stage status. Absence of an estimate
+means unknown progress. Do not average worker estimates into an overall query percentage.
+
+```ts
+const rows = conn.stream("SELECT sum(amount) FROM sales", undefined, {
+  onProgress: (statement) => {
+    console.log(statement.progress?.fraction, statement.distribution);
+  },
+});
+for await (const batch of rows) {
+  // Consume results while status is sampled independently.
+}
+```
+
+Observers run about every 250 ms, stop when results close or execution is cancelled, and
+cannot fail SQL by throwing. Keep callbacks short. Results continue streaming without
+requiring retention; `async: true` retains its existing wait-then-download behavior.
 
 ## 📦 Releasing
 
