@@ -6,6 +6,18 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-09
+
+### Added
+
+- `StatementDocument.distribution`: a typed field for the engine-specific details of a distributed
+  statement (for example its nodes and stages), as Hardcharger 2.15.0 reports them in the statement
+  document. It is absent when a statement runs on one node. Read it with `ResultStream.statement()`
+  or in an `onProgress` callback.
+- `onProgress` keeps observing a distributed statement whose plan passes a worker's results
+  through (`distribution.plan` is `pass_through`) while those results are still being read, instead
+  of stopping at the first terminal state.
+
 ## [2.4.0] - 2026-11-14
 
 ### Added

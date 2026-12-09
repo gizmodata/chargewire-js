@@ -1001,17 +1001,22 @@ describe("statement documents on result streams", () => {
   test("reads streamed progress through status, and keeps the snapshot after release", async () => {
     const server = new FakeServer();
     const progress = { fraction: 0.5 };
+    const distribution = { nodes: 2, fragments: [{ node: "worker", sql: "SELECT 42" }] };
     server.on("POST", /\/statements$/, () =>
       arrow(tableFromArrays({ answer: [42] }), { "chargewire-statement-id": "q1" }),
     );
-    server.on("GET", /\/statements\/q1$/, () => json(200, { ...doneDoc("q1", { kind: "rows" }), progress }));
+    server.on("GET", /\/statements\/q1$/, () =>
+      json(200, { ...doneDoc("q1", { kind: "rows" }), progress, distribution }),
+    );
     server.on("DELETE", /\/statements\/q1$/, () => new Response(null, { status: 204 }));
     const conn = await open(server);
     const stream = conn.stream("SELECT 42");
     expect((await stream.statement())?.progress).toEqual(progress);
+    expect((await stream.statement())?.distribution).toEqual(distribution);
     expect((await stream.toTable()).numRows).toBe(1);
     const requests = server.requests.length;
     expect((await stream.statement())?.progress).toEqual(progress);
+    expect((await stream.statement())?.distribution).toEqual(distribution);
     expect(server.requests).toHaveLength(requests);
     expect(server.requests.filter((r) => r.method === "POST" && r.url.pathname.endsWith("/statements"))).toHaveLength(
       1,
